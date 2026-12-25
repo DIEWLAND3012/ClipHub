@@ -4,6 +4,11 @@ All notable changes to ClipHUB. Format follows Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+- Convert: files of every kind, not only video and audio. Images (incl. HEIC, AVIF, RAW, SVG), documents (PDF, Word, PowerPoint, EPUB, Markdown), tables and data (Excel, CSV, JSON, YAML, XML), archives, subtitles and fonts. Category tiles on the page open a picker for that kind; only formats this computer can really make are offered.
+- Convert: new video formats (GIF, M4V, WMV, MPG, TS, FLV, 3GP, OGV) and audio formats (OGG, WMA, AIFF, AC3).
+- Documents use Microsoft Office or LibreOffice when installed, to keep the layout, with a built-in converter as fallback. A file type ClipHUB doesn't know can be packed into an archive.
+
 ## [2.2.3] - 2026-11-19
 
 ### Fixed

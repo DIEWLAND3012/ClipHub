@@ -1,22 +1,22 @@
-"""Feature 2 page: converter for video and audio files (owner: member 2).
+"""Feature 2 page: converts any file within its own category (owner: member 2).
 
 Flow: drop or pick a file -> its details appear, with the container shown largest ->
 1 convert to video or audio, 2 file format, 3 codec and quality, 4 output name -> start.
+Everything that is not video or audio uses the simpler card in convert_options.py.
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QListView,
     QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from core.errors import ClipHubError
-from core.ffmpeg import available_encoders, probe_media
+from core.ffmpeg import available_encoders
 from core.naming import safe_filename, strip_extension
 from tasks.converter import (
     AUDIO_BITRATES, AUDIO_CODECS, AUDIO_CODECS_FOR, AUDIO_TARGETS, COPY, FRAME_RATES, LOSSLESS_AUDIO,
@@ -24,27 +24,28 @@ from tasks.converter import (
     ConverterTask, ConvertSettings, audio_sidecar_path, copy_problem, describe_conversion, describe_settings,
     suggest_output_path,
 )
+from tasks.file_converter import FileConvertTask
+from tasks.formats import category, ext_of
 from ui import theme
+from ui.pages.convert_options import CategoryGrid, FileOptions, FileProbe, FormatGrid, file_filter
 from ui.widgets import (
     ActionBar, Columns, DropZone, ElidedLabel, NameField, PageDrop, Segmented, card, fade_in, field_label, label,
     page_header, pop_in, primary_button,
 )
 
-_VIDEO_EXTS = "*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.flv *.wmv *.ts *.mts *.3gp"
-_AUDIO_EXTS = "*.mp3 *.wav *.aac *.flac *.m4a *.ogg *.opus *.wma *.aiff *.alac"
-FILE_FILTERS = ";;".join([
-    f"ไฟล์วิดีโอและเสียง ({_VIDEO_EXTS} {_AUDIO_EXTS})",
-    f"ไฟล์วิดีโอ ({_VIDEO_EXTS})",
-    f"ไฟล์เสียง ({_AUDIO_EXTS})",
-    "ทุกไฟล์ (*)",
-])
 FORMAT_LABELS = {"mp4": "MP4", "mov": "MOV", "mkv": "MKV", "webm": "WebM", "avi": "AVI",
-                 "mp3": "MP3", "m4a": "M4A", "wav": "WAV", "flac": "FLAC", "opus": "Opus", "aac": "AAC"}
+                 "mp3": "MP3", "m4a": "M4A", "wav": "WAV", "flac": "FLAC", "opus": "Opus", "aac": "AAC",
+                 "gif": "GIF", "m4v": "M4V", "wmv": "WMV", "mpg": "MPG", "ts": "TS", "flv": "FLV", "3gp": "3GP",
+                 "ogv": "OGV", "ogg": "OGG", "wma": "WMA", "aiff": "AIFF", "ac3": "AC3"}
 FORMAT_TIPS = {
     "mp4": "เล่นได้ทุกที่", "mov": "สำหรับ Final Cut / iMovie / Apple", "mkv": "เก็บได้ทุกโค้ดเดก",
     "webm": "สำหรับเว็บ", "avi": "สำหรับโปรแกรมรุ่นเก่า", "mp3": "เล่นได้ทุกที่",
     "m4a": "AAC คุณภาพดีกว่า MP3 ที่ขนาดเท่ากัน", "wav": "ไม่บีบอัด ไฟล์ใหญ่", "flac": "Lossless ไฟล์เล็กกว่า WAV",
     "opus": "คุณภาพสูงที่บิตเรตต่ำ", "aac": "AAC แบบไฟล์ดิบ (ADTS)",
+    "gif": "ภาพเคลื่อนไหว ไม่มีเสียง", "m4v": "สำหรับ iTunes / Apple TV", "wmv": "สำหรับ Windows รุ่นเก่า",
+    "mpg": "สำหรับ DVD และเครื่องเล่นรุ่นเก่า", "ts": "สำหรับทีวีและการสตรีม", "flv": "สำหรับเว็บรุ่นเก่า",
+    "3gp": "สำหรับมือถือรุ่นเก่า", "ogv": "รูปแบบเปิดสำหรับเว็บ", "ogg": "Vorbis รูปแบบเปิด",
+    "wma": "สำหรับ Windows รุ่นเก่า", "aiff": "ไม่บีบอัด สำหรับ Mac", "ac3": "Dolby Digital สำหรับโฮมเธียเตอร์",
 }
 CODEC_TIPS = {
     "h264": "เข้ากันได้กว้างที่สุด", "h265": "ไฟล์เล็กกว่า H.264 ราวครึ่งหนึ่ง แต่แปลงช้ากว่า",
@@ -59,7 +60,7 @@ CODEC_NAMES = {
     "pcm_s16le": "PCM 16-bit", "pcm_s24le": "PCM 24-bit", "pcm_f32le": "PCM 32-bit float",
 }
 CHANNELS = {1: "โมโน", 2: "สเตอริโอ", 6: "5.1", 8: "7.1"}
-LOSSY_IN_VIDEO = ("aac", "mp3", "opus")
+LOSSY_IN_VIDEO = ("aac", "mp3", "opus", "wma", "mp2", "vorbis")
 
 
 def format_size(num_bytes: int) -> str:
@@ -90,32 +91,6 @@ def codec_name(codec: str, profile: str = "") -> str:
     if profile and profile.lower() not in ("unknown", "lc") and codec in ("h264", "hevc"):
         name += f" · {profile}"
     return name
-
-
-class _ProbeThread(QThread):
-    """Reads everything about the chosen file so the GUI thread never touches the disk."""
-
-    probed = Signal(int, object)  # serial, {"info": dict | None, "error": str | None}
-
-    def __init__(self, serial: int, path: str) -> None:
-        super().__init__()
-        self._serial = serial
-        self._path = path
-
-    def run(self) -> None:
-        result: dict[str, object] = {"info": None, "error": None}
-        try:
-            info = probe_media(self._path)
-            if not info["size"]:
-                info["size"] = Path(self._path).stat().st_size
-            if info["video"] is None and info["audio"] is None:
-                raise ClipHubError("ไฟล์นี้ไม่มีภาพหรือเสียงให้แปลง")
-            result["info"] = info
-        except ClipHubError as exc:
-            result["error"] = str(exc)
-        except OSError as exc:
-            result["error"] = f"อ่านไฟล์ไม่ได้: {exc.strerror or exc}"
-        self.probed.emit(self._serial, result)
 
 
 class _Combo(QComboBox):
@@ -219,8 +194,9 @@ class ConverterPage(QWidget):
         self.setObjectName("ConverterPage")
         self._input_path: str | None = None
         self._info: dict[str, Any] | None = None
+        self._other_file = False  # the chosen file is ready and uses file_options
         self._serial = 0
-        self._probes: list[_ProbeThread] = []
+        self._probes: list[FileProbe] = []
         self._reserved: set[Path] = set()  # outputs of queued jobs that are not on disk yet
         self._last_dir = str(Path.home())
         self._encoders = available_encoders()
@@ -230,11 +206,14 @@ class ConverterPage(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(16)
         root.addLayout(page_header("แปลงไฟล์"))
-        self.dropzone = DropZone("ลากไฟล์วิดีโอหรือเสียงมาวางที่นี่", FILE_FILTERS, "เลือกไฟล์วิดีโอหรือเสียง")
-        self.dropzone.setMinimumHeight(300)
+        self.dropzone = DropZone("ลากไฟล์อะไรก็ได้มาวางที่นี่", file_filter(), "เลือกไฟล์ที่จะแปลง")
+        self.dropzone.setMinimumHeight(230)
         self.dropzone.file_chosen.connect(self.set_input_file)
         self.dropzone.rejected.connect(self._set_notice)
         root.addWidget(self.dropzone)
+        self.categories = CategoryGrid()
+        self.categories.chosen.connect(self._browse_category)
+        root.addWidget(self.categories)
         PageDrop(self, self.set_input_file, self._set_notice)  # drop anywhere, also to replace the file
         self.notice_label = label("", "ErrorText", wrap=True)
         self.notice_label.hide()
@@ -248,6 +227,10 @@ class ConverterPage(QWidget):
         self.options_card = self._build_options_card()
         self.options_card.hide()
         self.columns.right.addWidget(self.options_card)
+        self.file_options = FileOptions()  # for everything that is not video or audio
+        self.file_options.hide()
+        self.file_options.changed.connect(self._refresh)
+        self.columns.right.addWidget(self.file_options)
         self.columns.right.addStretch(1)
         root.addWidget(self.columns)
         self._build_actions()
@@ -290,7 +273,9 @@ class ConverterPage(QWidget):
         self.tiles: dict[str, tuple[QFrame, ElidedLabel]] = {}
         for key, text in (("duration", "ความยาว"), ("size", "ขนาด"), ("bitrate", "บิตเรตรวม"),
                           ("vcodec", "วิดีโอ"), ("resolution", "ความละเอียด"), ("fps", "เฟรมเรต"),
-                          ("acodec", "เสียง"), ("audio", "รายละเอียดเสียง")):
+                          ("acodec", "เสียง"), ("audio", "รายละเอียดเสียง"),
+                          ("dimensions", "ขนาดภาพ"), ("frames", "จำนวนภาพ"), ("alpha", "พื้นหลังโปร่งใส"),
+                          ("pages", "จำนวนหน้า"), ("files", "ไฟล์ข้างใน"), ("unpacked", "ขนาดเมื่อแตกไฟล์")):
             self.tiles[key] = _info_tile(text)
         self._layout_tiles(4)
         layout.addLayout(self.tiles_grid)
@@ -333,11 +318,9 @@ class ConverterPage(QWidget):
         layout.addLayout(row)
         self.video_formats = self._format_seg(VIDEO_TARGETS)
         self.audio_formats = self._format_seg(AUDIO_TARGETS)
-        self.format_stack = QStackedWidget()
-        self.format_stack.addWidget(self.video_formats)
-        self.format_stack.addWidget(self.audio_formats)
-        self.format_stack.setFixedHeight(theme.CONTROL_HEIGHT)
-        layout.addWidget(self.format_stack)
+        self.audio_formats.hide()
+        layout.addWidget(self.video_formats)
+        layout.addWidget(self.audio_formats)
 
         layout.addSpacing(6)
         row, self.step3_title = _step(3, "โค้ดเดก")
@@ -373,8 +356,8 @@ class ConverterPage(QWidget):
         layout.addWidget(self.separator_row)
         return frame
 
-    def _format_seg(self, formats: tuple[str, ...]) -> Segmented:
-        seg = Segmented()
+    def _format_seg(self, formats: tuple[str, ...]) -> FormatGrid:
+        seg = FormatGrid()
         for index, fmt in enumerate(formats):
             seg.add(FORMAT_LABELS[fmt], index, tooltip=FORMAT_TIPS.get(fmt, ""))
         seg.group.button(0).setChecked(True)
@@ -483,7 +466,8 @@ class ConverterPage(QWidget):
     # ----- rebuilding options when the format changes ---------------------------------
     def _on_kind_changed(self) -> None:
         audio = self.is_audio_target()
-        self.format_stack.setCurrentIndex(1 if audio else 0)
+        self.video_formats.setVisible(not audio)
+        self.audio_formats.setVisible(audio)
         self.settings_stack.setCurrentIndex(1 if audio else 0)
         # A stacked widget is as tall as its tallest page; let only the visible page count.
         for index in range(self.settings_stack.count()):
@@ -574,6 +558,11 @@ class ConverterPage(QWidget):
 
     # ----- refresh --------------------------------------------------------------------
     def _refresh(self, *_args: object) -> None:
+        if self._other_file:
+            self.start_button.setEnabled(True)
+            self.file_options.refresh_name(self._reserved)
+            self.action_bar.set_summary(self.file_options.summary())
+            return
         ext = self.target_ext()
         video_target = ext in VIDEO_TARGETS
         settings = self.settings()
@@ -581,9 +570,11 @@ class ConverterPage(QWidget):
         self.video_tuning.setEnabled(not copy_video)
         self.vbitrate_combo.setEnabled(video_target and settings.audio_codec in LOSSY_IN_VIDEO)
         has_audio = self._info is None or self._info.get("audio") is not None
-        self.separator_row.setVisible(video_target and has_audio)
+        self.separator_row.setVisible(video_target and has_audio and ext != "gif")
         self.audio_format_combo.setEnabled(self.extract_switch.isChecked())
         note = "คงเดิม: คัดลอกภาพเดิมโดยไม่เข้ารหัสใหม่ เร็วมากและไม่เสียคุณภาพ แต่ปรับคุณภาพหรือขนาดไม่ได้" if copy_video else ""
+        if ext == "gif":
+            note = "GIF ไม่มีเสียงและไฟล์ใหญ่ ถ้าไม่เลือกเอง จะใช้สูงไม่เกิน 480p ที่ 15 fps"
         if self.copy_note.text() != note and note and self.isVisible():
             fade_in(self.copy_note, 200)
         self.copy_note.setText(note)
@@ -602,7 +593,7 @@ class ConverterPage(QWidget):
         self._refresh_hint()
 
     def _refresh_hint(self) -> None:
-        if self._input_path is None:
+        if self._input_path is None or self._other_file:
             return
         ext = self.target_ext()
         sidecar = self._sidecar_format()
@@ -635,28 +626,37 @@ class ConverterPage(QWidget):
         self.notice_label.setVisible(bool(message))
 
     # ----- choosing a file ------------------------------------------------------------
+    def _browse_category(self, key: str) -> None:
+        everything, self.dropzone.file_filter = self.dropzone.file_filter, file_filter(key)
+        self.dropzone.browse()
+        self.dropzone.file_filter = everything
+
     def set_input_file(self, path: str) -> None:
         """Select the file to convert; its details are read in a QThread."""
         self._set_notice("")
         self._input_path = path
         self._info = None
+        self._other_file = False
         self.name_field.edited = False  # a new file gets a fresh suggested name
         self._last_dir = str(Path(path).parent)
         self._serial += 1
         self._reap_probes()
         self.dropzone.hide()
-        self.format_badge.setText(Path(path).suffix.lstrip(".").upper() or "?")
+        self.categories.hide()
+        self.options_card.setEnabled(False)  # until the new file has been read
+        self.file_options.setEnabled(False)
+        self.format_badge.setText(ext_of(path).upper() or "?")
         self.file_name_label.set_full_text(Path(path).name)
         self.file_kind_label.set_full_text("กำลังอ่านข้อมูลไฟล์…")
-        for tile, value in self.tiles.values():
+        for key, (tile, value) in self.tiles.items():
             value.set_full_text("…")
-            tile.show()
+            tile.setVisible(key == "size")
         self._layout_tiles(self._tile_columns)
         self.file_error_label.hide()
         if self.file_card.isHidden():
             pop_in(self.file_card)
         self._layout_tiles(4 if self.file_card.width() >= 600 else 2)
-        probe = _ProbeThread(self._serial, path)
+        probe = FileProbe(self._serial, path)
         probe.probed.connect(self._on_probed)
         probe.finished.connect(self._reap_probes)
         self._probes.append(probe)
@@ -666,7 +666,13 @@ class ConverterPage(QWidget):
     def _on_probed(self, serial: int, result: dict) -> None:
         if serial != self._serial:
             return  # the user picked another file meanwhile
-        info, error = result.get("info"), result.get("error")
+        self.options_card.setEnabled(True)
+        self.file_options.setEnabled(True)
+        info, error = result["media"], result["error"]
+        if not error and not info:
+            self._show_other(result)
+            return
+        self.file_options.hide()
         if error or not info:
             self._info = None
             self.file_kind_label.set_full_text("อ่านข้อมูลไม่ได้")
@@ -693,6 +699,30 @@ class ConverterPage(QWidget):
         else:
             fade_in(self.options_card, 200)
 
+    def _show_other(self, result: dict[str, Any]) -> None:
+        """A picture, document, table, archive...: its details and the simple options card."""
+        found = result["tiles"]
+        self.file_kind_label.set_full_text(category(result["kind"]).name)
+        values = {"size": format_size(found["size"])}
+        if "dimensions" in found:
+            values["dimensions"] = f"{found['dimensions'][0]} × {found['dimensions'][1]}"
+            values["alpha"] = "มี" if found["alpha"] else "ไม่มี"
+            if found["frames"] > 1:
+                values["frames"] = str(found["frames"])
+        for key in ("pages", "files"):
+            if key in found:
+                values[key] = f"{found[key]:,}"
+        if found.get("unpacked"):
+            values["unpacked"] = format_size(found["unpacked"])
+        self._show_tiles(values)
+        self.options_card.hide()
+        self._other_file = True
+        self.file_options.set_file(self._input_path or "", result["targets"])
+        if self.file_options.isHidden():
+            pop_in(self.file_options, delay=140)
+        else:
+            fade_in(self.file_options, 200)
+
     def _show_info(self, info: dict[str, Any]) -> None:
         video, audio = info["video"], info["audio"]
         kind = "วิดีโอ" if video else "ไฟล์เสียง"
@@ -716,6 +746,9 @@ class ConverterPage(QWidget):
             if audio["bit_rate"]:
                 details.append(format_bitrate(audio["bit_rate"]))
             values["audio"] = " · ".join(details) or "—"
+        self._show_tiles(values)
+
+    def _show_tiles(self, values: dict[str, str]) -> None:
         for key, (tile, value) in self.tiles.items():
             text = values.get(key)
             tile.setVisible(text is not None)
@@ -734,8 +767,12 @@ class ConverterPage(QWidget):
             probe.wait(3000)
 
     # ----- submit ---------------------------------------------------------------------
-    def build_task(self) -> ConverterTask | None:
+    def build_task(self) -> ConverterTask | FileConvertTask | None:
         """Create the task for the current selection and reserve its output names."""
+        if self._other_file:
+            task = self.file_options.build_task(self._reserved)
+            self._reserved.add(Path(task.output_path))
+            return task
         if self._input_path is None or self._info is None:
             return None
         sidecar = self._sidecar_format()

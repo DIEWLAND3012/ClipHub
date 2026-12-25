@@ -8,3 +8,6 @@ bin/
 *.part
 .DS_Store
 
+
+# universal converter trial area
+.sandbox/

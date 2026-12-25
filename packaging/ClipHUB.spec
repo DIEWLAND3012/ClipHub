@@ -22,7 +22,10 @@ datas = [
 if (ROOT / "assets" / "sounds" / "startup.wav").is_file():
     datas.append((str(ROOT / "assets" / "sounds"), "assets/sounds"))
 hiddenimports = collect_submodules("yt_dlp")
-for package in ("faster_whisper", "ctranslate2", "onnxruntime", "av"):
+# Imported inside functions, so name them here. python-docx needs its template files.
+hiddenimports += ["PySide6.QtPdf", "PySide6.QtSvg", "brotli", "yaml", "fontTools.ttLib.woff2"]
+for package in ("faster_whisper", "ctranslate2", "onnxruntime", "av",
+                "docx", "mammoth", "openpyxl", "pillow_heif", "rawpy", "py7zr"):
     pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     datas += pkg_datas
     binaries += pkg_binaries

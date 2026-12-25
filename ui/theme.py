@@ -324,6 +324,16 @@ QLabel#FormatBadge { color: $accent; background: $accent_soft; border: 1px solid
   font-size: 26px; font-weight: 800; padding: 0 16px; }
 QLabel#FileTitle { font-size: 16px; font-weight: 700; }
 QFrame#InfoTile { background: $fill; border: none; border-radius: 12px; }
+QPushButton[chip="true"] { background: $fill; border: 1px solid transparent; border-radius: 10px; color: $text;
+  padding: 0 10px; font-size: 13px; font-weight: 500; min-height: 0; }
+QPushButton[chip="true"]:hover { background: $fill_hover; }
+QPushButton[chip="true"]:checked { background: $accent; color: #ffffff; font-weight: 600; }
+QPushButton[chip="true"]:disabled { color: $text3; }
+QFrame#CategoryTile { background: $fill; border: 1px solid transparent; border-radius: 14px; }
+QFrame#CategoryTile:hover, QFrame#CategoryTile:focus { background: $accent_soft; border-color: $accent_line; }
+QLabel#CategoryIcon { background: $accent_soft; border-radius: 11px; }
+QLabel#CategoryName { font-size: 14px; font-weight: 600; }
+QLabel#CategoryFormats { color: $text3; font-size: 11px; }
 QLabel#InfoKey { color: $text3; font-size: 11px; font-weight: 600; }
 QLabel#InfoValue { font-size: 13px; font-weight: 600; }
 QLabel#ToggleTitle { font-size: 14px; font-weight: 600; }
@@ -496,6 +506,12 @@ _ICONS = {
                '<path d="M20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12"/>',
     "upload": '<path d="M12 15V3m0 0 4 4m-4-4-4 4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
     "film": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none"/>',
+    "image": '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.7"/>'
+             '<path d="m4 18 5.5-5 3.5 3 3-2.5 4.5 4"/>',
+    "document": '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+    "table": '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M3 14.8h18M10 9.5V20"/>',
+    "archive": '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>',
+    "font": '<path d="M5 20 11 5h2l6 15M7.4 14.5h9.2M3.5 20h3.6M16.9 20h3.6"/>',
     "music": '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     "sparkles": '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
     "gear": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73'

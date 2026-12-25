@@ -16,11 +16,13 @@ from core.errors import InputError, ToolFailedError
 from core.ffmpeg import probe_duration, probe_media, run_ffmpeg
 from core.hwaccel import Engine, encoder_args
 
-VIDEO_TARGETS = ("mp4", "mov", "mkv", "webm", "avi")
-AUDIO_TARGETS = ("mp3", "m4a", "wav", "flac", "opus", "aac")
+VIDEO_TARGETS = ("mp4", "mov", "mkv", "webm", "avi", "gif", "m4v", "wmv", "mpg", "ts", "flv", "3gp", "ogv")
+AUDIO_TARGETS = ("mp3", "m4a", "wav", "flac", "opus", "aac", "ogg", "wma", "aiff", "ac3")
 SEPARATOR_FORMATS = ("mp3", "wav")  # SRS 3.2.2: separated audio is saved as MP3 or WAV
 
-_VIDEO_MUXER = {"mp4": "mp4", "mkv": "matroska", "avi": "avi", "mov": "mov", "webm": "webm"}
+_VIDEO_MUXER = {"mp4": "mp4", "mkv": "matroska", "avi": "avi", "mov": "mov", "webm": "webm",
+                "gif": "gif", "m4v": "mp4", "wmv": "asf", "mpg": "mpeg", "ts": "mpegts", "flv": "flv", "3gp": "3gp",
+                "ogv": "ogg"}
 # ext -> (default codec options, muxer). The muxer is explicit because temp names end in .part.
 _AUDIO_ENCODE = {
     "mp3": (["-c:a", "libmp3lame", "-q:a", "2"], "mp3"),
@@ -29,20 +31,29 @@ _AUDIO_ENCODE = {
     "flac": (["-c:a", "flac"], "flac"),
     "m4a": (["-c:a", "aac", "-b:a", "192k"], "ipod"),
     "opus": (["-c:a", "libopus", "-b:a", "160k"], "ogg"),
+    "ogg": (["-c:a", "libvorbis", "-b:a", "192k"], "ogg"),
+    "wma": (["-c:a", "wmav2", "-b:a", "192k"], "asf"),
+    "aiff": (["-c:a", "pcm_s16be"], "aiff"),
+    "ac3": (["-c:a", "ac3", "-b:a", "192k"], "ac3"),
 }
-LOSSLESS_AUDIO = ("wav", "flac")
+LOSSLESS_AUDIO = ("wav", "flac", "aiff")
 # libx264 + yuv420p refuse odd frame sizes; this rounds them down to even numbers
 _EVEN_SIZE = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 
 # --- codecs ------------------------------------------------------------------------
 
 COPY = "copy"
+NO_AUDIO = "none"  # GIF has no sound
 VIDEO_CODECS = {  # key -> (label, encoder)
     "h264": ("H.264", "libx264"),
     "h265": ("H.265 (HEVC)", "libx265"),
     "av1": ("AV1", "libsvtav1"),
     "vp9": ("VP9", "libvpx-vp9"),
     "prores": ("ProRes", "prores_ks"),
+    "wmv": ("WMV 8", "wmv2"),
+    "mpeg2": ("MPEG-2", "mpeg2video"),
+    "theora": ("Theora", "libtheora"),
+    "gif": ("GIF", "gif"),
     COPY: ("คงเดิม", ""),
 }
 AUDIO_CODECS = {
@@ -51,6 +62,10 @@ AUDIO_CODECS = {
     "opus": ("Opus", "libopus"),
     "flac": ("FLAC", "flac"),
     "pcm": ("PCM", "pcm_s16le"),
+    "wma": ("WMA", "wmav2"),
+    "mp2": ("MP2", "mp2"),
+    "vorbis": ("Vorbis", "libvorbis"),
+    NO_AUDIO: ("ไม่มีเสียง", ""),
     COPY: ("คงเดิม", ""),
 }
 # What each container can hold, best default first.
@@ -60,6 +75,14 @@ VIDEO_CODECS_FOR = {
     "mkv": ("h264", "h265", "av1", "vp9", COPY),
     "webm": ("vp9", "av1", COPY),
     "avi": ("h264", COPY),
+    "gif": ("gif",),
+    "m4v": ("h264", "h265", COPY),
+    "wmv": ("wmv",),
+    "mpg": ("mpeg2", COPY),
+    "ts": ("h264", "h265", "mpeg2", COPY),
+    "flv": ("h264", COPY),
+    "3gp": ("h264", COPY),
+    "ogv": ("theora",),
 }
 AUDIO_CODECS_FOR = {
     "mp4": ("aac", "mp3", COPY),
@@ -67,6 +90,14 @@ AUDIO_CODECS_FOR = {
     "mkv": ("aac", "opus", "flac", "mp3", COPY),
     "webm": ("opus", COPY),
     "avi": ("aac", "mp3", COPY),
+    "gif": (NO_AUDIO,),
+    "m4v": ("aac", COPY),
+    "wmv": ("wma",),
+    "mpg": ("mp2", COPY),
+    "ts": ("aac", "mp3", COPY),
+    "flv": ("aac", "mp3", COPY),
+    "3gp": ("aac", COPY),
+    "ogv": ("vorbis",),
 }
 # Source codecs (ffprobe names) a container accepts without re-encoding.
 COPYABLE_VIDEO = {
@@ -75,6 +106,11 @@ COPYABLE_VIDEO = {
     "mkv": None,  # Matroska holds anything
     "webm": {"vp8", "vp9", "av1"},
     "avi": {"h264", "mpeg4", "mjpeg", "msmpeg4v3"},
+    "m4v": {"h264", "hevc", "mpeg4"},
+    "mpg": {"mpeg1video", "mpeg2video"},
+    "ts": {"h264", "hevc", "mpeg2video"},
+    "flv": {"h264", "flv1"},
+    "3gp": {"h264", "h263", "mpeg4"},
 }
 COPYABLE_AUDIO = {
     "mp4": {"aac", "mp3", "alac", "ac3", "eac3"},
@@ -82,6 +118,15 @@ COPYABLE_AUDIO = {
     "mkv": None,
     "webm": {"opus", "vorbis"},
     "avi": {"mp3", "aac", "ac3", "pcm_s16le"},
+    "m4v": {"aac", "alac", "ac3"},
+    "mpg": {"mp2", "mp3", "ac3"},
+    "ts": {"aac", "mp3", "mp2", "ac3", "eac3"},
+    "flv": {"aac", "mp3"},
+    "3gp": {"aac", "amr_nb"},
+    "ogg": {"vorbis", "opus", "flac"},
+    "wma": {"wmav2", "wmav1"},
+    "aiff": {"pcm_s16be", "pcm_s24be"},
+    "ac3": {"ac3"},
     "mp3": {"mp3"},
     "m4a": {"aac", "alac"},
     "aac": {"aac"},
@@ -165,9 +210,13 @@ def copy_problem(ext: str, settings: ConvertSettings, info: dict[str, Any]) -> s
 
 def _video_options(ext: str, s: ConvertSettings, source_video_codec: str = "", engine: Engine | None = None) -> list[str]:
     codec = s.video_codec
+    if codec == "gif":  # one palette made from the whole clip; 15 fps and 480 px keep it a sane size
+        size = s.height or 480
+        return ["-vf", f"fps={min(s.fps or 15, 30):g},scale=-2:'trunc(min({size},ih)/2)*2':flags=lanczos,"
+                       "split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"]
     if codec == COPY:
         opts = ["-c:v", "copy"]
-        if ext in ("mp4", "mov") and source_video_codec == "hevc":
+        if ext in ("mp4", "mov", "m4v") and source_video_codec == "hevc":
             opts += ["-tag:v", "hvc1"]  # lets QuickTime and iOS play H.265
         return opts
     if s.height:
@@ -177,13 +226,13 @@ def _video_options(ext: str, s: ConvertSettings, source_video_codec: str = "", e
     opts = ["-vf", scale]
     if engine is not None and engine.is_gpu and codec in engine.codecs:
         opts += encoder_args(engine, codec)  # GPU encoder at matching quality
-        if codec == "h265" and ext in ("mp4", "mov"):
+        if codec == "h265" and ext in ("mp4", "mov", "m4v"):
             opts += ["-tag:v", "hvc1"]
     elif codec == "h264":
         opts += ["-c:v", "libx264", "-preset", "medium", "-crf", str(_CRF["h264"][s.quality]), "-pix_fmt", "yuv420p"]
     elif codec == "h265":
         opts += ["-c:v", "libx265", "-preset", "medium", "-crf", str(_CRF["h265"][s.quality]), "-pix_fmt", "yuv420p"]
-        if ext in ("mp4", "mov"):
+        if ext in ("mp4", "mov", "m4v"):
             opts += ["-tag:v", "hvc1"]
     elif codec == "av1":
         opts += ["-c:v", "libsvtav1", "-preset", "6", "-crf", str(_CRF["av1"][s.quality]), "-pix_fmt", "yuv420p"]
@@ -192,6 +241,12 @@ def _video_options(ext: str, s: ConvertSettings, source_video_codec: str = "", e
                  "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-pix_fmt", "yuv420p"]
     elif codec == "prores":
         opts += ["-c:v", "prores_ks", "-profile:v", _PRORES_PROFILE[s.quality], "-pix_fmt", "yuv422p10le"]
+    elif codec in ("wmv", "mpeg2"):
+        q = {"high": "2", "balanced": "4", "small": "8"}[s.quality]
+        opts += ["-c:v", VIDEO_CODECS[codec][1], "-q:v", q, "-pix_fmt", "yuv420p"]
+    elif codec == "theora":
+        opts += ["-c:v", "libtheora", "-q:v", {"high": "9", "balanced": "7", "small": "5"}[s.quality],
+                 "-pix_fmt", "yuv420p"]
     else:
         raise InputError(f"ไม่รู้จักโค้ดเดกวิดีโอ: {codec}")
     if s.fps:
@@ -210,6 +265,10 @@ def _audio_options(codec: str, bitrate: int | None) -> list[str]:
         return ["-c:a", "libopus", "-b:a", f"{bitrate or 160}k"]
     if codec == "flac":
         return ["-c:a", "flac"]
+    if codec == NO_AUDIO:
+        return ["-an"]
+    if codec in ("wma", "mp2", "vorbis"):
+        return ["-c:a", AUDIO_CODECS[codec][1], "-b:a", f"{bitrate or 192}k"]
     if codec == "pcm":
         return ["-c:a", "pcm_s16le"]
     raise InputError(f"ไม่รู้จักโค้ดเดกเสียง: {codec}")
@@ -229,7 +288,9 @@ def build_convert_args(
             *_video_options(ext, s, source_video_codec, engine),
             *_audio_options(s.audio_codec, s.audio_bitrate),
         ]
-        if ext == "mp4":
+        if ext in ("flv", "mpg", "wmv", "ogv"):
+            args += ["-ac", "2"] if s.audio_codec != COPY else []  # these hold stereo at most
+        if ext in ("mp4", "m4v"):
             args += ["-movflags", "+faststart"]
         return [*args, "-f", _VIDEO_MUXER[ext], partial_path]
     if ext in _AUDIO_ENCODE:
@@ -382,7 +443,7 @@ class ConverterTask(BaseMediaTask):
         if self.target_ext not in VIDEO_TARGETS:
             return None
         codec = (self.settings or ConvertSettings()).resolved(self.target_ext).video_codec
-        return None if codec == COPY else codec
+        return codec if codec in ("h264", "h265", "av1", "vp9", "prores") else None  # the rest: any CPU thread
 
     def _uses_copy(self) -> bool:
         if self.settings is None:

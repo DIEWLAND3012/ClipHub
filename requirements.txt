@@ -6,3 +6,13 @@ faster-whisper>=1.0.0
 av>=12,<17
 Pillow>=10
 pikepdf>=8
+# Converting files of any kind (tasks/convert_*.py); each is imported only when needed
+pillow-heif>=0.18
+rawpy>=0.21
+openpyxl>=3.1
+python-docx>=1.1
+mammoth>=1.8
+PyYAML>=6
+py7zr>=0.21
+fonttools>=4.50
+brotli>=1.1
